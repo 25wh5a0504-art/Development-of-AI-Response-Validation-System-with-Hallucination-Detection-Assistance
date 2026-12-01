@@ -1,0 +1,152 @@
+
+import os
+import json
+from pathlib import Path
+from dotenv import load_dotenv
+from google import genai
+from rag.vector_store import get_vector_store
+from utils.gemini_retry import generate_content_with_retry
+
+# Load environment configuration
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+load_dotenv(BASE_DIR / ".env")
+
+def get_client_and_model():
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise ValueError("GEMINI_API_KEY is not configured. Please set your GEMINI_API_KEY in backend/.env")
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    return genai.Client(api_key=api_key), model
+
+def retrieve_evidence(question, top_k=5):
+    try:
+        vector_store = get_vector_store()
+        results = vector_store.search(
+            query=question,
+            top_k=top_k
+        )
+        evidence_parts = []
+        for result in results:
+            document = result["document"]
+            evidence_parts.append(
+                f"Source: {document.get('source', 'Unknown')}\n"
+                f"Similarity: {result['score']:.4f}\n"
+                f"Evidence: {document['text']}"
+            )
+        return "\n\n".join(evidence_parts)
+    except Exception as e:
+        print(f"Notice: FAISS retrieval unavailable ({e}). Evaluating against available context.")
+        return ""
+
+
+def evaluate_accuracy(
+    question: str,
+    ai_response: str,
+    reference_answer: str = "",
+    evidence: str = None
+):
+    """
+    Evaluate factual accuracy using reference answers
+    and retrieved FAISS evidence.
+    """
+
+    if evidence is None:
+        evidence = retrieve_evidence(question)
+
+    prompt = f"""
+You are an expert AI Accuracy Judge Agent.
+
+Evaluate the factual accuracy of the AI-generated response.
+
+USER QUESTION:
+{question}
+
+AI-GENERATED RESPONSE:
+{ai_response}
+
+REFERENCE ANSWER:
+{reference_answer if reference_answer else "Not provided"}
+
+RETRIEVED EVIDENCE:
+{evidence if evidence else "Not provided"}
+
+EVALUATION RULES:
+
+1. Compare factual claims against the available reference
+   answer and retrieved evidence.
+2. Do not assume unsupported claims are true.
+3. Identify incorrect or contradictory claims.
+4. If evidence is insufficient, do not invent facts.
+5. Distinguish factual errors from missing information.
+6. Give a score between 0 and 100 only when sufficient
+   evidence is available.
+7. If evidence is insufficient, use null for the score
+   and verdict INSUFFICIENT_EVIDENCE.
+
+Return ONLY valid JSON:
+
+{{
+    "accuracy_score": 0,
+    "verdict": "ACCURATE",
+    "explanation": "Brief evaluation explanation",
+    "supported_claims": [],
+    "unsupported_claims": [],
+    "incorrect_claims": [],
+    "evidence_used": []
+}}
+
+Allowed verdicts:
+- ACCURATE
+- PARTIALLY_ACCURATE
+- INACCURATE
+- INSUFFICIENT_EVIDENCE
+"""
+
+    client, model = get_client_and_model()
+
+    response = generate_content_with_retry(
+        client=client,
+        model=model,
+        contents=prompt,
+        config={
+            "response_mime_type": "application/json"
+        },
+        max_attempts=3
+    )
+
+    try:
+        result = json.loads(response.text)
+    except (json.JSONDecodeError, TypeError):
+        raise ValueError(
+            "Gemini returned an invalid JSON response."
+        )
+
+    return result
+
+
+
+if __name__ == "__main__":
+
+    question = "What is photosynthesis?"
+
+    ai_response = (
+        "Photosynthesis is the process by which green plants "
+        "use sunlight, water and carbon dioxide to produce "
+        "glucose and oxygen."
+    )
+
+    reference_answer = (
+        "Photosynthesis converts light energy into chemical "
+        "energy. Plants use carbon dioxide and water to "
+        "produce glucose and release oxygen."
+    )
+
+    result = evaluate_accuracy(
+        question=question,
+        ai_response=ai_response,
+        reference_answer=reference_answer
+    )
+
+    print("\n===== ACCURACY JUDGE RESULT =====")
+    print(json.dumps(result, indent=4))
