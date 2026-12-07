@@ -4,8 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from typing import Optional
 import traceback
-
-from main import evaluate_ai_response
+import os
 
 
 app = FastAPI(
@@ -35,6 +34,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
 # Request model
 class EvaluationRequest(BaseModel):
     question: str = Field(min_length=1)
@@ -60,7 +60,7 @@ def health_check():
     }
 
 
-# Favicon endpoint (suppresses browser 404 log noise)
+# Favicon endpoint
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():
     return Response(status_code=204)
@@ -71,8 +71,10 @@ def favicon():
 def evaluate(request: EvaluationRequest):
 
     try:
-        print("\n========== NEW EVALUATION REQUEST ==========")
+        # Import evaluation pipeline only when requested
+        from main import evaluate_ai_response
 
+        print("\n========== NEW EVALUATION REQUEST ==========")
         print("Question:", request.question)
         print("Starting five-agent evaluation pipeline...")
 
@@ -99,16 +101,16 @@ def evaluate(request: EvaluationRequest):
         )
 
 
+# Run server
 if __name__ == "__main__":
+
     import uvicorn
-    import os
 
-    port = int(os.getenv("PORT", 8000))
-    host = os.getenv("HOST", "127.0.0.1")
-    print(f"\n=======================================================")
-    print(f"  AI Response Quality Evaluator API")
-    print(f"  Running locally on http://{host}:{port}")
-    print(f"  Documentation: http://{host}:{port}/docs")
-    print(f"=======================================================\n")
-    uvicorn.run("api:app", host=host, port=port, reload=True)
+    port = int(os.environ.get("PORT", 8000))
 
+    uvicorn.run(
+        "api:app",
+        host="0.0.0.0",
+        port=port,
+        reload=False
+    )
