@@ -3,6 +3,15 @@ from functools import lru_cache
 
 @lru_cache(maxsize=1)
 def get_embedding_model():
+    try:
+        from sentence_transformers import SentenceTransformer
+    except ImportError:
+        raise ImportError(
+            "sentence-transformers is not installed. "
+            "Please install via: pip install sentence-transformers"
+        )
+
+    # Keep your existing code below this line
     
 try:
     import numpy as np
