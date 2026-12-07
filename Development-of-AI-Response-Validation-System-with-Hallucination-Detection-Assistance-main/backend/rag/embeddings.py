@@ -1,11 +1,9 @@
 
 from functools import lru_cache
 
-try:
-    from sentence_transformers import SentenceTransformer
-except ImportError:
-    SentenceTransformer = None
-
+@lru_cache(maxsize=1)
+def get_embedding_model():
+    
 try:
     import numpy as np
 except ImportError:
